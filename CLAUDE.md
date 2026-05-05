@@ -5,6 +5,7 @@ Pair with `CONTEXT.md` (project brief — gitignored) and `PROJPLAN.md` (7-chunk
 ## How we work
 - **Review-then-build per chunk.** Surface decisions in plain prose, get confirmation, then write code. Don't jump to implementation.
 - **Prototype, not production.** Minimal tests on synthetic data. No premature abstractions, error handling for impossible cases, or backwards-compat shims.
+- Don't run tests unless asked, the user can do that and save coin.
 
 
 ## Color palette (load-bearing for chunks 5+)
