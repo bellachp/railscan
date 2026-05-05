@@ -4,7 +4,9 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-from rasterstats import zonal_stats
+import rasterio
+from rasterio.mask import mask as rio_mask
+from shapely.geometry import mapping
 
 
 def zonal_ndvi(
@@ -24,16 +26,27 @@ def zonal_ndvi(
         out["mean_ndvi"] = []
         return out
 
-    stats = zonal_stats(
-        buffered_segments,
-        str(ndvi_path),
-        stats=["mean", "count"],
-        all_touched=True,
-    )
+    with rasterio.open(str(ndvi_path)) as src:
+        segs = (
+            buffered_segments.to_crs(src.crs)
+            if buffered_segments.crs != src.crs
+            else buffered_segments
+        )
+        nodata = src.nodata
+        means = []
+        for geom in segs.geometry:
+            try:
+                arr, _ = rio_mask(src, [mapping(geom)], crop=True, all_touched=True)
+                vals = arr[0].astype(np.float64)
+                if nodata is not None:
+                    vals = vals[vals != nodata]
+                valid = vals[(vals >= -1.0) & (vals <= 1.0)]
+                means.append(float(np.mean(valid)) if len(valid) > 0 else float("nan"))
+            except Exception:
+                means.append(float("nan"))
+
     out = buffered_segments.copy()
-    out["mean_ndvi"] = [
-        s["mean"] if s["count"] else float("nan") for s in stats
-    ]
+    out["mean_ndvi"] = means
     return out
 
 

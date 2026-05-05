@@ -1,9 +1,165 @@
 """Streamlit entry point — Rail Corridor Risk Scanner."""
 
-import streamlit as st
+import os
+import tempfile
+from pathlib import Path
 
+import ee
+import folium
+import geopandas as gpd
+import streamlit as st
+from folium.plugins import Draw
+from streamlit_folium import st_folium
+
+from src.analysis import flag_crossings, score_segments, zonal_ndvi
+from src.corridor import buffer_corridor, segment_centerlines
+from src.imagery import fetch_ndvi
+from src.osm import fetch_crossings, fetch_rail
+from src.viz import build_risk_map
+
+# ── GEE init ────────────────────────────────────────────────────────────────
+_gee_error: str | None = None
+_project = os.environ.get("GCP_PROJECT_ID")
+if not _project:
+    _gee_error = "GCP_PROJECT_ID environment variable is not set."
+else:
+    try:
+        ee.Initialize(project=_project)
+    except Exception as exc:
+        _gee_error = str(exc)
+
+# ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Rail Corridor Risk Scanner", layout="wide")
 st.title("Rail Corridor Risk Scanner")
 st.caption("Vegetation encroachment along rail corridors via Sentinel-2 NDVI")
 
-st.info("Scaffolding only — pipeline wiring lands in chunk 6.")
+if _gee_error:
+    st.error(f"Google Earth Engine init failed: {_gee_error}")
+    st.stop()
+
+# ── Session state ────────────────────────────────────────────────────────────
+if "bbox" not in st.session_state:
+    st.session_state.bbox = None
+if "results" not in st.session_state:
+    st.session_state.results = None
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+@st.cache_data
+def run_pipeline(bbox: tuple) -> tuple:
+    rail_gdf = fetch_rail(bbox)
+    crossings_gdf = fetch_crossings(bbox)
+    segs = segment_centerlines(rail_gdf)
+    buffered = buffer_corridor(segs)
+    ndvi_path = fetch_ndvi(bbox)
+    with_ndvi = zonal_ndvi(buffered, ndvi_path)
+    scored = score_segments(with_ndvi)
+    flagged = flag_crossings(crossings_gdf, scored)
+    return rail_gdf, scored, flagged
+
+
+def _to_gpkg_bytes(
+    rail_gdf: gpd.GeoDataFrame,
+    scored: gpd.GeoDataFrame,
+    flagged: gpd.GeoDataFrame,
+) -> bytes:
+    with tempfile.NamedTemporaryFile(suffix=".gpkg", delete=False) as f:
+        path = Path(f.name)
+    rail_gdf.reset_index(drop=True)[["geometry"]].to_file(
+        path, layer="rail_centerlines", driver="GPKG"
+    )
+    keep = [c for c in ["geometry", "segment_id", "mean_ndvi", "risk"] if c in scored.columns]
+    scored[keep].to_file(path, layer="corridor_segments", driver="GPKG", mode="a")
+    if not flagged.empty:
+        flagged.reset_index(drop=True)[["geometry", "risk"]].to_file(
+            path, layer="crossings", driver="GPKG", mode="a"
+        )
+    data = path.read_bytes()
+    path.unlink()
+    return data
+
+
+# ── Step 1: bbox picker ──────────────────────────────────────────────────────
+st.subheader("1. Draw a bounding box")
+
+m_pick = folium.Map(location=[38.585, -90.40], zoom_start=12, tiles="CartoDB positron")
+Draw(
+    export=False,
+    draw_options={
+        "polyline": False,
+        "polygon": False,
+        "circle": False,
+        "marker": False,
+        "circlemarker": False,
+        "rectangle": {},
+    },
+    edit_options={"edit": False, "remove": False},
+).add_to(m_pick)
+
+pick_result = st_folium(m_pick, height=400, use_container_width=True, key="picker")
+
+drawing = pick_result.get("last_active_drawing")
+if drawing and drawing.get("geometry", {}).get("type") == "Polygon":
+    coords = drawing["geometry"]["coordinates"][0]
+    lons = [c[0] for c in coords]
+    lats = [c[1] for c in coords]
+    new_bbox = (min(lons), min(lats), max(lons), max(lats))
+    if new_bbox != st.session_state.bbox:
+        st.session_state.bbox = new_bbox
+        st.session_state.results = None  # invalidate results on new selection
+
+bbox = st.session_state.bbox
+if bbox:
+    st.caption(
+        f"Selected: ({bbox[0]:.4f}, {bbox[1]:.4f}) → ({bbox[2]:.4f}, {bbox[3]:.4f})"
+    )
+    if max(bbox[2] - bbox[0], bbox[3] - bbox[1]) > 0.2:
+        st.warning("Large area selected — GEE fetch may take several minutes.")
+
+# ── Step 2: execute ──────────────────────────────────────────────────────────
+if bbox:
+    st.subheader("2. Run analysis")
+    if st.button("Execute", type="primary"):
+        with st.spinner("Fetching OSM data, pulling Sentinel-2 imagery, scoring segments…"):
+            st.session_state.results = run_pipeline(bbox)
+
+# ── Step 3: results ──────────────────────────────────────────────────────────
+if st.session_state.results:
+    rail_gdf, scored, flagged = st.session_state.results
+
+    st.subheader("3. Results")
+    col_map, col_stats = st.columns([3, 1])
+
+    with col_map:
+        risk_map = build_risk_map(rail_gdf, scored, flagged)
+        st_folium(risk_map, height=500, use_container_width=True, key="result_map")
+
+    with col_stats:
+        st.markdown("**Segments by risk**")
+        if not scored.empty:
+            tbl = scored.groupby("risk").size().reset_index(name="count")
+            st.dataframe(tbl, hide_index=True, use_container_width=True)
+        else:
+            st.write("No segments found.")
+
+        st.markdown("**High-risk crossings**")
+        if not flagged.empty:
+            hi = flagged[flagged["risk"] == "high"]
+            if hi.empty:
+                st.write("None.")
+            else:
+                tbl2 = hi.copy().reset_index(drop=True)
+                tbl2["lat"] = tbl2.geometry.y.round(5)
+                tbl2["lon"] = tbl2.geometry.x.round(5)
+                st.dataframe(tbl2[["lat", "lon", "risk"]], hide_index=True, use_container_width=True)
+        else:
+            st.write("No crossings found.")
+
+        st.markdown("**Export**")
+        gpkg_bytes = _to_gpkg_bytes(rail_gdf, scored, flagged)
+        st.download_button(
+            "Download GeoPackage",
+            data=gpkg_bytes,
+            file_name="rail_risk.gpkg",
+            mime="application/geopackage+sqlite3",
+        )

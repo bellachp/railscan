@@ -223,6 +223,7 @@ PROJPLAN.md
 
 # Cached imagery + derived outputs
 data/
+cache/
 notebooks/cache/
 
 # Local exploration notebooks (noisy diffs from auto-save / outputs)
