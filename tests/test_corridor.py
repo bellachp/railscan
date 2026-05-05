@@ -47,6 +47,13 @@ def test_segment_attributes_preserved():
     assert segments["segment_id"].is_unique
 
 
+def test_segment_filters_sub_meter_remnants():
+    """Float-boundary artifacts (sub-1m end remnants) are dropped, not kept."""
+    gdf = _utm_line(100.01)  # 100.01m line — should give 1 segment, not 2
+    segments = segment_centerlines(gdf, segment_m=100.0)
+    assert len(segments) == 1
+
+
 def test_buffer_returns_polygons_in_4326():
     gdf = _utm_line(1000.0)
     buffered = buffer_corridor(gdf, meters=15.0)

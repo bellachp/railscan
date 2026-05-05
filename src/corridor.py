@@ -24,6 +24,7 @@ def segment_centerlines(
     """Split rail centerlines into ~`segment_m`-metre chunks.
 
     Each segment inherits its parent way's tags and gets a sequential `segment_id`.
+    Sub-1m remnants from float-boundary artifacts are dropped.
     Returns segments in EPSG:4326.
     """
     if rail_gdf.empty:
@@ -46,5 +47,6 @@ def segment_centerlines(
             d += segment_m
 
     out = gpd.GeoDataFrame(rows, crs=metric_crs).reset_index(drop=True)
+    out = out[out.geometry.length >= 1.0].reset_index(drop=True)
     out["segment_id"] = range(len(out))
     return out.to_crs("EPSG:4326")
