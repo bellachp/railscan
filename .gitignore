@@ -219,3 +219,7 @@ __marimo__/
 
 # Project-private notes
 CONTEXT.md
+PROJPLAN.md
+
+# Cached imagery + derived outputs
+data/
