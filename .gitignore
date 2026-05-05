@@ -223,3 +223,4 @@ PROJPLAN.md
 
 # Cached imagery + derived outputs
 data/
+notebooks/cache/
