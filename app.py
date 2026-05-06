@@ -135,7 +135,7 @@ if st.session_state.results:
 
     with col_map:
         risk_map = build_risk_map(rail_gdf, scored, flagged)
-        st_folium(risk_map, height=500, width="stretch", key="result_map")
+        st_folium(risk_map, height=500, width="stretch", key="result_map", returned_objects=[])
 
     with col_stats:
         st.markdown("**Segments by risk**")
