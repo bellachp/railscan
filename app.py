@@ -144,20 +144,25 @@ if bbox:
 # ── Step 2: execute ──────────────────────────────────────────────────────────
 if bbox:
     st.subheader("2. Run analysis")
-    col_date, col_btn = st.columns([3, 1])
+    col_date, col_naip, col_btn = st.columns([3, 2, 1])
     selected_date = col_date.date_input(
         "Imagery end date",
         value=date.today(),
         help="Pulls the 30-day Sentinel-2 composite ending on this date.",
     )
+    col_naip.write("")  # vertical alignment nudge
+    fetch_naip = col_naip.checkbox("Include NAIP aerial", value=False)
     col_btn.write("")  # vertical alignment nudge
     if col_btn.button("Execute", type="primary", use_container_width=True):
-        with st.spinner("Fetching OSM data, Sentinel-2 imagery, NAIP aerial, and scoring…"):
+        with st.spinner("Fetching OSM data, pulling Sentinel-2 imagery, and scoring…"):
             st.session_state.results = run_pipeline(bbox, selected_date)
-            naip_path_str, naip_err = run_naip(bbox)
-            st.session_state.naip_path = Path(naip_path_str) if naip_path_str else None
-        if naip_err:
-            st.warning(f"NAIP imagery unavailable: {naip_err}")
+            st.session_state.naip_path = None
+        if fetch_naip:
+            with st.spinner("Fetching NAIP aerial imagery…"):
+                naip_path_str, naip_err = run_naip(bbox)
+                st.session_state.naip_path = Path(naip_path_str) if naip_path_str else None
+            if naip_err:
+                st.warning(f"NAIP imagery unavailable: {naip_err}")
 
 # ── Step 3: results ──────────────────────────────────────────────────────────
 if st.session_state.results:
@@ -166,12 +171,9 @@ if st.session_state.results:
     st.subheader("3. Results")
     col_map, col_stats = st.columns([3, 1])
 
-    with col_map:
-        risk_map = build_risk_map(rail_gdf, scored, flagged, sightlines, naip_path=st.session_state.naip_path)
-        st_folium(risk_map, height=500, width="stretch", key="result_map", returned_objects=[])
-
     with col_stats:
         st.markdown("**Segments by risk**")
+
         if not scored.empty:
             tbl = scored.groupby("risk").size().reset_index(name="count")
             st.dataframe(tbl, hide_index=True, width="stretch")
@@ -193,3 +195,7 @@ if st.session_state.results:
             file_name="rail_risk.gpkg",
             mime="application/geopackage+sqlite3",
         )
+
+    with col_map:
+        risk_map = build_risk_map(rail_gdf, scored, flagged, sightlines, naip_path=st.session_state.naip_path)
+        st_folium(risk_map, height=500, width="stretch", key="result_map", returned_objects=[])
