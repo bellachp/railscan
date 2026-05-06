@@ -4,6 +4,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import rasterio
 from rasterio.mask import mask as rio_mask
 from shapely.geometry import mapping
@@ -103,4 +104,39 @@ def flag_crossings(
     picked = joined.sort_values("_rank", ascending=False)
     picked = picked[~picked.index.duplicated(keep="first")]
     out["risk"] = picked["risk"].reindex(out.index).fillna("unknown").values
+    return out
+
+
+def score_segments_relative(
+    inner_gdf: gpd.GeoDataFrame,
+    reference_gdf: gpd.GeoDataFrame,
+    ndvi_path: Path | str,
+    threshold: float = 1.3,
+) -> gpd.GeoDataFrame:
+    """Score segments by comparing inner-corridor NDVI to surrounding reference NDVI.
+
+    Computes zonal mean NDVI for both the inner ring (0–inner_m) and the reference
+    donut (inner_m–outer_m), then scores each segment on the ratio
+    inner / reference. A ratio >= threshold means the corridor has significantly
+    more vegetation than its surroundings — genuine encroachment.
+
+    Adds columns: `mean_ndvi` (inner), `reference_ndvi`, `ratio`, `risk`.
+    Returns inner_gdf geometry (the encroachment zone polygons).
+    """
+    inner_scored = zonal_ndvi(inner_gdf, ndvi_path)
+    ref_scored = zonal_ndvi(reference_gdf, ndvi_path)
+
+    out = inner_scored.copy()
+    inner_v = inner_scored["mean_ndvi"]
+    ref_v = ref_scored["mean_ndvi"].values
+
+    out["reference_ndvi"] = ref_v
+
+    valid = inner_v.notna() & pd.Series(ref_v, index=inner_v.index).notna() & (pd.Series(ref_v, index=inner_v.index) > 0)
+    ratio = (inner_v / pd.Series(ref_v, index=inner_v.index)).where(valid)
+    out["ratio"] = ratio
+    out["risk"] = "unknown"
+    out.loc[valid & (ratio >= threshold), "risk"] = "high"
+    out.loc[valid & (ratio < threshold), "risk"] = "low"
+
     return out

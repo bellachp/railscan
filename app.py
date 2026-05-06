@@ -11,8 +11,8 @@ import streamlit as st
 from folium.plugins import Draw
 from streamlit_folium import st_folium
 
-from src.analysis import flag_crossings, score_segments, zonal_ndvi
-from src.corridor import buffer_corridor, segment_centerlines
+from src.analysis import flag_crossings, score_segments_relative
+from src.corridor import ring_buffers, segment_centerlines
 from src.imagery import fetch_ndvi
 from src.osm import fetch_crossings, fetch_rail
 from src.viz import build_risk_map
@@ -50,10 +50,9 @@ def run_pipeline(bbox: tuple) -> tuple:
     rail_gdf = fetch_rail(bbox)
     crossings_gdf = fetch_crossings(bbox)
     segs = segment_centerlines(rail_gdf)
-    buffered = buffer_corridor(segs)
+    inner_gdf, reference_gdf = ring_buffers(segs, inner_m=8, outer_m=40)
     ndvi_path = fetch_ndvi(bbox)
-    with_ndvi = zonal_ndvi(buffered, ndvi_path)
-    scored = score_segments(with_ndvi)
+    scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, threshold=1.3)
     flagged = flag_crossings(crossings_gdf, scored)
     return rail_gdf, scored, flagged
 

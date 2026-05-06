@@ -3,6 +3,8 @@
 import geopandas as gpd
 from shapely.ops import substring
 
+BufPair = tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]
+
 
 def buffer_corridor(gdf: gpd.GeoDataFrame, meters: float = 15.0) -> gpd.GeoDataFrame:
     """Buffer line geometries by `meters`. Returns polygons in EPSG:4326.
@@ -50,3 +52,34 @@ def segment_centerlines(
     out = out[out.geometry.length >= 1.0].reset_index(drop=True)
     out["segment_id"] = range(len(out))
     return out.to_crs("EPSG:4326")
+
+
+def ring_buffers(
+    segments_gdf: gpd.GeoDataFrame,
+    inner_m: float = 8.0,
+    outer_m: float = 40.0,
+) -> BufPair:
+    """Build inner and reference ring buffer polygons for each segment.
+
+    Returns (inner_gdf, reference_gdf), both in EPSG:4326:
+    - inner_gdf:     0 – inner_m capsule around each segment centerline
+    - reference_gdf: inner_m – outer_m donut (difference of outer and inner buffers)
+
+    The donut captures background vegetation just outside the right-of-way,
+    used as a reference signal for relative NDVI scoring.
+    """
+    if segments_gdf.empty:
+        empty = segments_gdf.copy()
+        return empty, empty
+
+    metric_crs = segments_gdf.estimate_utm_crs()
+    segs_m = segments_gdf.to_crs(metric_crs)
+
+    inner = segs_m.copy()
+    inner["geometry"] = segs_m.buffer(inner_m)
+
+    outer_geom = segs_m.buffer(outer_m)
+    reference = segs_m.copy()
+    reference["geometry"] = outer_geom.difference(segs_m.buffer(inner_m))
+
+    return inner.to_crs("EPSG:4326"), reference.to_crs("EPSG:4326")
