@@ -19,9 +19,9 @@ CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"
 _SCL_MASK_CLASSES = [3, 8, 9, 10, 11]
 
 
-def _cache_path(bbox: BBox, days_back: int, max_cloud: int) -> Path:
+def _cache_path(bbox: BBox, days_back: int, max_cloud: int, end_date: date) -> Path:
     payload = json.dumps(
-        {"bbox": list(bbox), "days_back": days_back, "max_cloud": max_cloud},
+        {"bbox": list(bbox), "days_back": days_back, "max_cloud": max_cloud, "end_date": end_date.isoformat()},
         sort_keys=True,
     )
     h = hashlib.sha256(payload.encode()).hexdigest()[:12]
@@ -38,28 +38,31 @@ def fetch_ndvi(
     bbox: BBox,
     days_back: int = 30,
     max_cloud: int = 20,
+    end_date: date | None = None,
 ) -> Path:
     """Fetch a Sentinel-2 L2A median NDVI composite for `bbox`.
 
-    Filters S2_SR_HARMONIZED scenes from the last `days_back` days with at most
-    `max_cloud` percent scene-level cloud cover, applies SCL pixel masking for
-    cloud/shadow/cirrus/snow, computes NDVI = (B8 - B4) / (B8 + B4), and writes
-    a 10m GeoTIFF clipped to bbox into `data/cache/`.
+    Filters S2_SR_HARMONIZED scenes from `days_back` days before `end_date`
+    (defaults to today) with at most `max_cloud` percent scene-level cloud cover,
+    applies SCL pixel masking for cloud/shadow/cirrus/snow, computes
+    NDVI = (B8 - B4) / (B8 + B4), and writes a 10m GeoTIFF clipped to bbox
+    into `data/cache/`.
 
-    Cached by hash of (bbox, days_back, max_cloud) — re-runs with same inputs
-    return the cached path instantly.
+    Cached by hash of (bbox, days_back, max_cloud, end_date) — re-runs with
+    same inputs return the cached path instantly.
     """
+    effective_end = end_date or date.today()
+
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = _cache_path(bbox, days_back, max_cloud)
+    out_path = _cache_path(bbox, days_back, max_cloud, effective_end)
     if out_path.exists():
         return out_path
 
     min_lon, min_lat, max_lon, max_lat = bbox
     region = ee.Geometry.BBox(min_lon, min_lat, max_lon, max_lat)
 
-    today = date.today()
-    start = (today - timedelta(days=days_back)).isoformat()
-    end = today.isoformat()
+    start = (effective_end - timedelta(days=days_back)).isoformat()
+    end = effective_end.isoformat()
 
     collection = (
         ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")

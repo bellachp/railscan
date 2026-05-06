@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from datetime import date
 from pathlib import Path
 
 import ee
@@ -46,12 +47,12 @@ if "results" not in st.session_state:
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 @st.cache_data
-def run_pipeline(bbox: tuple) -> tuple:
+def run_pipeline(bbox: tuple, end_date: date) -> tuple:
     rail_gdf = fetch_rail(bbox)
     crossings_gdf = fetch_crossings(bbox)
     segs = segment_centerlines(rail_gdf)
     inner_gdf, reference_gdf = ring_buffers(segs, inner_m=8, outer_m=40)
-    ndvi_path = fetch_ndvi(bbox)
+    ndvi_path = fetch_ndvi(bbox, end_date=end_date)
     scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, medium_threshold=1.15, high_threshold=1.4)
     flagged = flag_crossings(crossings_gdf, scored)
     return rail_gdf, scored, flagged
@@ -122,9 +123,16 @@ if bbox:
 # ── Step 2: execute ──────────────────────────────────────────────────────────
 if bbox:
     st.subheader("2. Run analysis")
-    if st.button("Execute", type="primary"):
+    col_date, col_btn = st.columns([3, 1])
+    selected_date = col_date.date_input(
+        "Imagery end date",
+        value=date.today(),
+        help="Pulls the 30-day Sentinel-2 composite ending on this date.",
+    )
+    col_btn.write("")  # vertical alignment nudge
+    if col_btn.button("Execute", type="primary", use_container_width=True):
         with st.spinner("Fetching OSM data, pulling Sentinel-2 imagery, scoring segments…"):
-            st.session_state.results = run_pipeline(bbox)
+            st.session_state.results = run_pipeline(bbox, selected_date)
 
 # ── Step 3: results ──────────────────────────────────────────────────────────
 if st.session_state.results:
