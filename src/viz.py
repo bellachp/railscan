@@ -4,7 +4,7 @@ import folium
 import geopandas as gpd
 import pandas as pd
 
-_RISK_FILL = {"high": "#d62728", "low": "#ffd700", "unknown": "#aaaaaa"}
+_RISK_FILL = {"high": "#d62728", "medium": "#ffd700", "low": "#2ca02c", "unknown": "#aaaaaa"}
 _RAIL_COLOR = "#6b8e6b"
 _CROSSING_BORDER = "#1f77b4"
 
@@ -155,7 +155,8 @@ def build_risk_map(
                 box-shadow:2px 2px 6px rgba(0,0,0,.3);">
       <b>Vegetation Risk</b><br>
       <span style="background:#d62728;width:12px;height:12px;display:inline-block;margin-right:6px;border-radius:2px;"></span>High<br>
-      <span style="background:#ffd700;width:12px;height:12px;display:inline-block;margin-right:6px;border-radius:2px;"></span>Low<br>
+      <span style="background:#ffd700;width:12px;height:12px;display:inline-block;margin-right:6px;border-radius:2px;"></span>Medium<br>
+      <span style="background:#2ca02c;width:12px;height:12px;display:inline-block;margin-right:6px;border-radius:2px;"></span>Low<br>
       <span style="background:#aaaaaa;width:12px;height:12px;display:inline-block;margin-right:6px;border-radius:2px;"></span>Unknown
     </div>
     """

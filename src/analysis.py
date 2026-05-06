@@ -70,7 +70,7 @@ def score_segments(
     return out
 
 
-_RISK_RANK = {"high": 2, "low": 1, "unknown": 0}
+_RISK_RANK = {"high": 3, "medium": 2, "low": 1, "unknown": 0}
 
 
 def flag_crossings(
@@ -111,14 +111,18 @@ def score_segments_relative(
     inner_gdf: gpd.GeoDataFrame,
     reference_gdf: gpd.GeoDataFrame,
     ndvi_path: Path | str,
-    threshold: float = 1.3,
+    medium_threshold: float = 1.15,
+    high_threshold: float = 1.4,
 ) -> gpd.GeoDataFrame:
     """Score segments by comparing inner-corridor NDVI to surrounding reference NDVI.
 
     Computes zonal mean NDVI for both the inner ring (0–inner_m) and the reference
     donut (inner_m–outer_m), then scores each segment on the ratio
-    inner / reference. A ratio >= threshold means the corridor has significantly
-    more vegetation than its surroundings — genuine encroachment.
+    inner / reference:
+      - ratio >= high_threshold   → 'high'   (significant encroachment)
+      - ratio >= medium_threshold → 'medium' (moderate encroachment)
+      - ratio <  medium_threshold → 'low'    (corridor clearer than surroundings)
+      - NaN ratio (no coverage)  → 'unknown'
 
     Adds columns: `mean_ndvi` (inner), `reference_ndvi`, `ratio`, `risk`.
     Returns inner_gdf geometry (the encroachment zone polygons).
@@ -128,15 +132,16 @@ def score_segments_relative(
 
     out = inner_scored.copy()
     inner_v = inner_scored["mean_ndvi"]
-    ref_v = ref_scored["mean_ndvi"].values
+    ref_s = pd.Series(ref_scored["mean_ndvi"].values, index=inner_v.index)
 
-    out["reference_ndvi"] = ref_v
-
-    valid = inner_v.notna() & pd.Series(ref_v, index=inner_v.index).notna() & (pd.Series(ref_v, index=inner_v.index) > 0)
-    ratio = (inner_v / pd.Series(ref_v, index=inner_v.index)).where(valid)
+    out["reference_ndvi"] = ref_s
+    valid = inner_v.notna() & ref_s.notna() & (ref_s > 0)
+    ratio = (inner_v / ref_s).where(valid)
     out["ratio"] = ratio
+
     out["risk"] = "unknown"
-    out.loc[valid & (ratio >= threshold), "risk"] = "high"
-    out.loc[valid & (ratio < threshold), "risk"] = "low"
+    out.loc[valid & (ratio < medium_threshold), "risk"] = "low"
+    out.loc[valid & (ratio >= medium_threshold) & (ratio < high_threshold), "risk"] = "medium"
+    out.loc[valid & (ratio >= high_threshold), "risk"] = "high"
 
     return out

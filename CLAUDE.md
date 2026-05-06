@@ -14,8 +14,8 @@ Pair with `CONTEXT.md` (project brief — gitignored) and `PROJPLAN.md` (7-chunk
 | Rail centerline | `#6b8e6b` grayish green |
 | Corridor buffer | `#9e9ac8` / `#7e7eb5` alternating purples |
 | Crossings | `#1f77b4` blue |
-| Risk: low | `#ffd700` gold |
-| Risk: medium | `#fd8d3c` orange |
+| Risk: low | `#2ca02c` green |
+| Risk: medium | `#ffd700` gold |
 | Risk: high | `#d62728` red |
 
 ## Code conventions

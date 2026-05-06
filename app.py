@@ -52,7 +52,7 @@ def run_pipeline(bbox: tuple) -> tuple:
     segs = segment_centerlines(rail_gdf)
     inner_gdf, reference_gdf = ring_buffers(segs, inner_m=8, outer_m=40)
     ndvi_path = fetch_ndvi(bbox)
-    scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, threshold=1.3)
+    scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, medium_threshold=1.15, high_threshold=1.4)
     flagged = flag_crossings(crossings_gdf, scored)
     return rail_gdf, scored, flagged
 
