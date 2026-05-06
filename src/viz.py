@@ -129,6 +129,12 @@ def build_risk_map(
             ["segment_id", "risk", "ndvi", "ref_ndvi", "ndvi_ratio"] + _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED]
             if f in seg_disp.columns
         ]
+        tt_fields = ["risk", "ndvi"]
+        tt_aliases = ["Risk:", "Inner NDVI:"]
+        if "ref_ndvi" in seg_disp.columns:
+            tt_fields += ["ref_ndvi", "ndvi_ratio"]
+            tt_aliases += ["Ref NDVI:", "Ratio:"]
+
         folium.GeoJson(
             seg_disp,
             style_function=lambda f: {
@@ -138,8 +144,8 @@ def build_risk_map(
                 "fillOpacity": 0.5,
             },
             tooltip=folium.GeoJsonTooltip(
-                fields=["risk", "ndvi"],
-                aliases=["Risk:", "NDVI:"],
+                fields=tt_fields,
+                aliases=tt_aliases,
                 sticky=False,
             ),
             popup=folium.GeoJsonPopup(
@@ -219,6 +225,7 @@ def build_risk_map(
             name="NAIP Aerial",
             overlay=True,
             control=True,
+            show=False,
             opacity=1.0,
         ).add_to(m)
         folium.LayerControl().add_to(m)
