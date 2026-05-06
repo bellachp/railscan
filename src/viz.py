@@ -1,8 +1,12 @@
 """Folium map building for risk visualization."""
 
+from pathlib import Path
+
 import folium
 import geopandas as gpd
+import numpy as np
 import pandas as pd
+import rasterio
 
 _RISK_FILL = {"high": "#d62728", "medium": "#ffd700", "low": "#2ca02c", "unknown": "#aaaaaa"}
 _RAIL_COLOR = "#6b8e6b"
@@ -105,6 +109,7 @@ def build_risk_map(
     scored_segments: gpd.GeoDataFrame,
     flagged_crossings: gpd.GeoDataFrame,
     sightlines_gdf: gpd.GeoDataFrame | None = None,
+    naip_path: Path | None = None,
 ) -> folium.Map:
     """Folium map with corridor segments, sightline zones, and crossing markers."""
     ref = scored_segments if not scored_segments.empty else rail_gdf
@@ -124,6 +129,12 @@ def build_risk_map(
             ["segment_id", "risk", "ndvi", "ref_ndvi", "ndvi_ratio"] + _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED]
             if f in seg_disp.columns
         ]
+        tt_fields = ["risk", "ndvi"]
+        tt_aliases = ["Risk:", "Inner NDVI:"]
+        if "ref_ndvi" in seg_disp.columns:
+            tt_fields += ["ref_ndvi", "ndvi_ratio"]
+            tt_aliases += ["Ref NDVI:", "Ratio:"]
+
         folium.GeoJson(
             seg_disp,
             style_function=lambda f: {
@@ -133,8 +144,8 @@ def build_risk_map(
                 "fillOpacity": 0.5,
             },
             tooltip=folium.GeoJsonTooltip(
-                fields=["risk", "ndvi"],
-                aliases=["Risk:", "NDVI:"],
+                fields=tt_fields,
+                aliases=tt_aliases,
                 sticky=False,
             ),
             popup=folium.GeoJsonPopup(
@@ -202,6 +213,22 @@ def build_risk_map(
                     tooltip=f"Crossing — {risk} risk",
                     popup=folium.Popup(_crossing_popup_html(row), max_width=250),
                 ).add_to(m)
+
+    # ── NAIP aerial overlay ──────────────────────────────────────────────────
+    if naip_path is not None:
+        with rasterio.open(naip_path) as src:
+            arr = src.read()  # (3, H, W) uint8
+            b = src.bounds
+        folium.raster_layers.ImageOverlay(
+            image=np.moveaxis(arr, 0, -1),  # (H, W, 3) for folium
+            bounds=[[b.bottom, b.left], [b.top, b.right]],
+            name="NAIP Aerial",
+            overlay=True,
+            control=True,
+            show=False,
+            opacity=1.0,
+        ).add_to(m)
+        folium.LayerControl().add_to(m)
 
     # ── Legend ───────────────────────────────────────────────────────────────
     legend_html = """

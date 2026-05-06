@@ -15,6 +15,7 @@ from streamlit_folium import st_folium
 from src.analysis import flag_crossings, score_segments_relative, score_sightlines
 from src.corridor import build_sightline_polygons, ring_buffers, segment_centerlines
 from src.imagery import fetch_ndvi
+from src.naip import fetch_naip_rgb
 from src.osm import fetch_crossings, fetch_rail, fetch_roads
 from src.viz import build_risk_map
 
@@ -43,6 +44,8 @@ if "bbox" not in st.session_state:
     st.session_state.bbox = None
 if "results" not in st.session_state:
     st.session_state.results = None
+if "naip_path" not in st.session_state:
+    st.session_state.naip_path = None
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -59,6 +62,16 @@ def run_pipeline(bbox: tuple, end_date: date) -> tuple:
     sightlines = build_sightline_polygons(crossings_gdf, roads_gdf, depth_m=50, width_m=15)
     scored_sightlines = score_sightlines(sightlines, ndvi_path, medium_threshold=0.3, high_threshold=0.5)
     return rail_gdf, scored, flagged, scored_sightlines
+
+
+@st.cache_data
+def run_naip(bbox: tuple) -> tuple[str | None, str | None]:
+    """Returns (naip_path_str, error_message). Both are None-safe."""
+    try:
+        path = fetch_naip_rgb(bbox)
+        return str(path) if path else None, None
+    except RuntimeError as exc:
+        return None, str(exc)
 
 
 def _to_gpkg_bytes(
@@ -92,6 +105,7 @@ col_hdr.subheader("1. Draw a bounding box")
 if col_reset.button("Reset", width="stretch"):
     st.session_state.bbox = None
     st.session_state.results = None
+    st.session_state.naip_path = None
 
 m_pick = folium.Map(location=[38.585, -90.40], zoom_start=12, tiles="CartoDB positron")
 Draw(
@@ -138,8 +152,12 @@ if bbox:
     )
     col_btn.write("")  # vertical alignment nudge
     if col_btn.button("Execute", type="primary", use_container_width=True):
-        with st.spinner("Fetching OSM data, pulling Sentinel-2 imagery, scoring segments…"):
+        with st.spinner("Fetching OSM data, Sentinel-2 imagery, NAIP aerial, and scoring…"):
             st.session_state.results = run_pipeline(bbox, selected_date)
+            naip_path_str, naip_err = run_naip(bbox)
+            st.session_state.naip_path = Path(naip_path_str) if naip_path_str else None
+        if naip_err:
+            st.warning(f"NAIP imagery unavailable: {naip_err}")
 
 # ── Step 3: results ──────────────────────────────────────────────────────────
 if st.session_state.results:
@@ -149,7 +167,7 @@ if st.session_state.results:
     col_map, col_stats = st.columns([3, 1])
 
     with col_map:
-        risk_map = build_risk_map(rail_gdf, scored, flagged, sightlines)
+        risk_map = build_risk_map(rail_gdf, scored, flagged, sightlines, naip_path=st.session_state.naip_path)
         st_folium(risk_map, height=500, width="stretch", key="result_map", returned_objects=[])
 
     with col_stats:
