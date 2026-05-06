@@ -80,7 +80,11 @@ def _to_gpkg_bytes(
 
 
 # ── Step 1: bbox picker ──────────────────────────────────────────────────────
-st.subheader("1. Draw a bounding box")
+col_hdr, col_reset = st.columns([6, 1])
+col_hdr.subheader("1. Draw a bounding box")
+if col_reset.button("Reset", width="stretch"):
+    st.session_state.bbox = None
+    st.session_state.results = None
 
 m_pick = folium.Map(location=[38.585, -90.40], zoom_start=12, tiles="CartoDB positron")
 Draw(
@@ -96,7 +100,7 @@ Draw(
     edit_options={"edit": False, "remove": False},
 ).add_to(m_pick)
 
-pick_result = st_folium(m_pick, height=400, use_container_width=True, key="picker")
+pick_result = st_folium(m_pick, height=400, width="stretch", key="picker")
 
 drawing = pick_result.get("last_active_drawing")
 if drawing and drawing.get("geometry", {}).get("type") == "Polygon":
@@ -106,7 +110,7 @@ if drawing and drawing.get("geometry", {}).get("type") == "Polygon":
     new_bbox = (min(lons), min(lats), max(lons), max(lats))
     if new_bbox != st.session_state.bbox:
         st.session_state.bbox = new_bbox
-        st.session_state.results = None  # invalidate results on new selection
+        st.session_state.results = None
 
 bbox = st.session_state.bbox
 if bbox:
@@ -132,13 +136,13 @@ if st.session_state.results:
 
     with col_map:
         risk_map = build_risk_map(rail_gdf, scored, flagged)
-        st_folium(risk_map, height=500, use_container_width=True, key="result_map")
+        st_folium(risk_map, height=500, width="stretch", key="result_map")
 
     with col_stats:
         st.markdown("**Segments by risk**")
         if not scored.empty:
             tbl = scored.groupby("risk").size().reset_index(name="count")
-            st.dataframe(tbl, hide_index=True, use_container_width=True)
+            st.dataframe(tbl, hide_index=True, width="stretch")
         else:
             st.write("No segments found.")
 
@@ -151,7 +155,7 @@ if st.session_state.results:
                 tbl2 = hi.copy().reset_index(drop=True)
                 tbl2["lat"] = tbl2.geometry.y.round(5)
                 tbl2["lon"] = tbl2.geometry.x.round(5)
-                st.dataframe(tbl2[["lat", "lon", "risk"]], hide_index=True, use_container_width=True)
+                st.dataframe(tbl2[["lat", "lon", "risk"]], hide_index=True, width="stretch")
         else:
             st.write("No crossings found.")
 
