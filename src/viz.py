@@ -2,10 +2,77 @@
 
 import folium
 import geopandas as gpd
+import pandas as pd
 
 _RISK_FILL = {"high": "#d62728", "low": "#ffd700", "unknown": "#aaaaaa"}
 _RAIL_COLOR = "#6b8e6b"
 _CROSSING_BORDER = "#1f77b4"
+
+# OSM columns to surface in segment popups (plain names only; colon-names renamed below)
+_SEG_OSM_PLAIN = ["name", "operator", "maxspeed", "gauge", "usage"]
+_SEG_OSM_RENAMED = [
+    ("railway:track_class", "track_class"),
+]
+_SEG_POPUP_ALIASES = {
+    "segment_id": "Segment:",
+    "risk": "Risk:",
+    "ndvi": "NDVI:",
+    "name": "Name:",
+    "operator": "Operator:",
+    "maxspeed": "Max Speed:",
+    "gauge": "Gauge (mm):",
+    "usage": "Usage:",
+    "track_class": "Track Class:",
+}
+
+# Crossing OSM columns → display names
+_CROSSING_FIELDS = [
+    ("crossing:barrier", "barrier"),
+    ("crossing:light", "light"),
+    ("crossing:bell", "bell"),
+    ("crossing:activation", "activation"),
+    ("ref:fra_crossing", "fra_ref"),
+    ("operator", "operator"),
+]
+
+
+def _prep_segments(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    d = gdf.copy()
+    d["ndvi"] = d["mean_ndvi"].apply(lambda v: f"{v:.3f}" if pd.notna(v) else "—")
+    for orig, new in _SEG_OSM_RENAMED:
+        if orig in d.columns:
+            d[new] = d[orig]
+    keep = ["geometry", "segment_id", "risk", "ndvi"]
+    keep += [f for f in _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED] if f in d.columns]
+    d = d[keep]
+    non_geo = [c for c in d.columns if c != "geometry"]
+    d[non_geo] = d[non_geo].fillna("—")
+    return d
+
+
+def _prep_crossings(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    d = gdf.copy()
+    for orig, new in _CROSSING_FIELDS:
+        d[new] = d[orig] if orig in d.columns else "—"
+    keep = ["geometry", "risk"] + [new for _, new in _CROSSING_FIELDS]
+    d = d[[c for c in keep if c in d.columns]]
+    non_geo = [c for c in d.columns if c != "geometry"]
+    d[non_geo] = d[non_geo].fillna("—")
+    return d
+
+
+def _crossing_popup_html(row) -> str:
+    labels = [("Risk", row.get("risk", "—"))] + [
+        (new.replace("_", " ").title(), row.get(new, "—"))
+        for _, new in _CROSSING_FIELDS
+    ]
+    rows_html = "".join(
+        f"<tr><td style='padding:2px 8px 2px 0;color:#555'>{k}</td>"
+        f"<td><b>{v}</b></td></tr>"
+        for k, v in labels
+        if v and v != "—"
+    )
+    return f"<table style='font-size:12px;white-space:nowrap'>{rows_html}</table>"
 
 
 def build_risk_map(
@@ -18,20 +85,36 @@ def build_risk_map(
     if ref.empty:
         center, zoom = [38.585, -90.40], 12
     else:
-        b = ref.total_bounds  # (minx, miny, maxx, maxy)
+        b = ref.total_bounds
         center, zoom = [(b[1] + b[3]) / 2, (b[0] + b[2]) / 2], 13
 
     m = folium.Map(location=center, zoom_start=zoom, tiles="CartoDB positron")
 
     if not scored_segments.empty:
+        seg_disp = _prep_segments(scored_segments)
+        popup_fields = [
+            f for f in
+            ["segment_id", "risk", "ndvi"] + _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED]
+            if f in seg_disp.columns
+        ]
         folium.GeoJson(
-            scored_segments[["geometry", "risk"]],
+            seg_disp,
             style_function=lambda f: {
                 "fillColor": _RISK_FILL.get(f["properties"]["risk"], "#aaaaaa"),
                 "color": _RISK_FILL.get(f["properties"]["risk"], "#aaaaaa"),
                 "weight": 0.5,
                 "fillOpacity": 0.5,
             },
+            tooltip=folium.GeoJsonTooltip(
+                fields=["risk", "ndvi"],
+                aliases=["Risk:", "NDVI:"],
+                sticky=False,
+            ),
+            popup=folium.GeoJsonPopup(
+                fields=popup_fields,
+                aliases=[_SEG_POPUP_ALIASES.get(f, f + ":") for f in popup_fields],
+                max_width=300,
+            ),
         ).add_to(m)
 
     if not rail_gdf.empty:
@@ -45,7 +128,8 @@ def build_risk_map(
         ).add_to(m)
 
     if not flagged_crossings.empty:
-        for _, row in flagged_crossings.iterrows():
+        cross_disp = _prep_crossings(flagged_crossings)
+        for _, row in cross_disp.iterrows():
             risk = row.get("risk", "unknown")
             folium.CircleMarker(
                 location=[row.geometry.y, row.geometry.x],
@@ -54,7 +138,8 @@ def build_risk_map(
                 fill=True,
                 fill_color=_RISK_FILL.get(risk, "#aaaaaa"),
                 fill_opacity=0.9,
-                tooltip=f"Crossing — risk: {risk}",
+                tooltip=f"Crossing — {risk} risk",
+                popup=folium.Popup(_crossing_popup_html(row), max_width=250),
             ).add_to(m)
 
     legend_html = """
