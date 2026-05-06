@@ -56,6 +56,8 @@ Open [http://localhost:8501](http://localhost:8501) in your browser.
 2. Optionally change the imagery end date (defaults to today, pulls the prior 30 days)
 3. Click **Execute**
 
+![Railscan sample output](sample.png)
+
 ## Running tests
 
 ```bash
