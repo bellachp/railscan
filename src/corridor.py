@@ -1,7 +1,9 @@
 """Rail corridor buffering and segmentation."""
 
+import numpy as np
 import geopandas as gpd
-from shapely.ops import substring
+from shapely.geometry import Polygon
+from shapely.ops import nearest_points, substring
 
 BufPair = tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]
 
@@ -83,3 +85,84 @@ def ring_buffers(
     reference["geometry"] = outer_geom.difference(segs_m.buffer(inner_m))
 
     return inner.to_crs("EPSG:4326"), reference.to_crs("EPSG:4326")
+
+
+def _sightline_rect(
+    px: float, py: float, bearing_deg: float, depth_m: float, width_m: float
+) -> Polygon:
+    """Rectangle of depth_m × width_m extending from (px, py) along bearing_deg."""
+    b = np.radians(bearing_deg)
+    fwd = np.array([np.sin(b), np.cos(b)])    # unit vector along bearing
+    rgt = np.array([np.cos(b), -np.sin(b)])   # unit vector 90° clockwise
+    p = np.array([px, py])
+    corners = [
+        tuple(p - rgt * width_m / 2),
+        tuple(p + rgt * width_m / 2),
+        tuple(p + fwd * depth_m + rgt * width_m / 2),
+        tuple(p + fwd * depth_m - rgt * width_m / 2),
+    ]
+    return Polygon(corners)
+
+
+def build_sightline_polygons(
+    crossings_gdf: gpd.GeoDataFrame,
+    roads_gdf: gpd.GeoDataFrame,
+    depth_m: float = 50.0,
+    width_m: float = 15.0,
+) -> gpd.GeoDataFrame:
+    """Build rectangular sightline approach zones at level crossings.
+
+    For each crossing, finds road ways within 10 m, computes the road bearing
+    at the nearest point, and constructs two rectangles (one per approach
+    direction) of depth_m × width_m.
+
+    Returns a GeoDataFrame with columns: crossing_idx, bearing, geometry
+    (EPSG:4326). Crossings with no nearby road produce no rows — the caller
+    should render those as fallback circle markers.
+    """
+    _empty = gpd.GeoDataFrame(
+        {"crossing_idx": [], "bearing": [], "geometry": []}, crs="EPSG:4326"
+    )
+    if crossings_gdf.empty or roads_gdf.empty:
+        return _empty
+
+    metric_crs = crossings_gdf.estimate_utm_crs()
+    crossings_m = crossings_gdf.to_crs(metric_crs)
+    roads_m = (
+        roads_gdf.to_crs(metric_crs)
+        .explode(index_parts=False)
+        .reset_index(drop=True)
+    )
+
+    rows = []
+    for cx_idx, cx_row in crossings_m.iterrows():
+        cx_pt = cx_row.geometry
+        nearby = roads_m[roads_m.intersects(cx_pt.buffer(10.0))]
+        if nearby.empty:
+            continue
+
+        for _, road_row in nearby.iterrows():
+            road_line = road_row.geometry
+            if road_line.length < 4.0:
+                continue
+
+            _, near_pt = nearest_points(cx_pt, road_line)
+            d = road_line.project(near_pt)
+            p0 = road_line.interpolate(max(0.0, d - 2.0))
+            p1 = road_line.interpolate(min(road_line.length, d + 2.0))
+            dx, dy = p1.x - p0.x, p1.y - p0.y
+            if dx == 0.0 and dy == 0.0:
+                continue
+
+            bearing = float(np.degrees(np.arctan2(dx, dy)) % 360)
+            for approach in [bearing, (bearing + 180.0) % 360.0]:
+                rows.append({
+                    "crossing_idx": cx_idx,
+                    "bearing": approach,
+                    "geometry": _sightline_rect(cx_pt.x, cx_pt.y, approach, depth_m, width_m),
+                })
+
+    if not rows:
+        return _empty
+
+    return gpd.GeoDataFrame(rows, crs=metric_crs).to_crs("EPSG:4326")

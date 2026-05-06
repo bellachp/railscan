@@ -28,3 +28,11 @@ def fetch_crossings(bbox: BBox) -> gpd.GeoDataFrame:
     if gdf.empty:
         return gdf
     return gdf[gdf.geometry.type == "Point"]
+
+
+def fetch_roads(bbox: BBox) -> gpd.GeoDataFrame:
+    """Fetch highway ways within bbox. Returns lines in EPSG:4326."""
+    gdf = _fetch(bbox, tags={"highway": True})
+    if gdf.empty:
+        return gdf
+    return gdf[gdf.geometry.type.isin(["LineString", "MultiLineString"])]

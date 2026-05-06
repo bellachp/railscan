@@ -12,10 +12,10 @@ import streamlit as st
 from folium.plugins import Draw
 from streamlit_folium import st_folium
 
-from src.analysis import flag_crossings, score_segments_relative
-from src.corridor import ring_buffers, segment_centerlines
+from src.analysis import flag_crossings, score_segments_relative, score_sightlines
+from src.corridor import build_sightline_polygons, ring_buffers, segment_centerlines
 from src.imagery import fetch_ndvi
-from src.osm import fetch_crossings, fetch_rail
+from src.osm import fetch_crossings, fetch_rail, fetch_roads
 from src.viz import build_risk_map
 
 # ── GEE init ────────────────────────────────────────────────────────────────
@@ -50,18 +50,22 @@ if "results" not in st.session_state:
 def run_pipeline(bbox: tuple, end_date: date) -> tuple:
     rail_gdf = fetch_rail(bbox)
     crossings_gdf = fetch_crossings(bbox)
+    roads_gdf = fetch_roads(bbox)
     segs = segment_centerlines(rail_gdf)
     inner_gdf, reference_gdf = ring_buffers(segs, inner_m=8, outer_m=40)
     ndvi_path = fetch_ndvi(bbox, end_date=end_date)
     scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, medium_threshold=1.15, high_threshold=1.4)
     flagged = flag_crossings(crossings_gdf, scored)
-    return rail_gdf, scored, flagged
+    sightlines = build_sightline_polygons(crossings_gdf, roads_gdf, depth_m=50, width_m=15)
+    scored_sightlines = score_sightlines(sightlines, ndvi_path, medium_threshold=0.3, high_threshold=0.5)
+    return rail_gdf, scored, flagged, scored_sightlines
 
 
 def _to_gpkg_bytes(
     rail_gdf: gpd.GeoDataFrame,
     scored: gpd.GeoDataFrame,
     flagged: gpd.GeoDataFrame,
+    sightlines: gpd.GeoDataFrame,
 ) -> bytes:
     with tempfile.NamedTemporaryFile(suffix=".gpkg", delete=False) as f:
         path = Path(f.name)
@@ -74,6 +78,9 @@ def _to_gpkg_bytes(
         flagged.reset_index(drop=True)[["geometry", "risk"]].to_file(
             path, layer="crossings", driver="GPKG", mode="a"
         )
+    if not sightlines.empty:
+        keep_sl = [c for c in ["geometry", "bearing", "mean_ndvi", "risk"] if c in sightlines.columns]
+        sightlines[keep_sl].to_file(path, layer="sightline_zones", driver="GPKG", mode="a")
     data = path.read_bytes()
     path.unlink()
     return data
@@ -136,13 +143,13 @@ if bbox:
 
 # ── Step 3: results ──────────────────────────────────────────────────────────
 if st.session_state.results:
-    rail_gdf, scored, flagged = st.session_state.results
+    rail_gdf, scored, flagged, sightlines = st.session_state.results
 
     st.subheader("3. Results")
     col_map, col_stats = st.columns([3, 1])
 
     with col_map:
-        risk_map = build_risk_map(rail_gdf, scored, flagged)
+        risk_map = build_risk_map(rail_gdf, scored, flagged, sightlines)
         st_folium(risk_map, height=500, width="stretch", key="result_map", returned_objects=[])
 
     with col_stats:
@@ -153,21 +160,15 @@ if st.session_state.results:
         else:
             st.write("No segments found.")
 
-        st.markdown("**High-risk crossings**")
-        if not flagged.empty:
-            hi = flagged[flagged["risk"] == "high"]
-            if hi.empty:
-                st.write("None.")
-            else:
-                tbl2 = hi.copy().reset_index(drop=True)
-                tbl2["lat"] = tbl2.geometry.y.round(5)
-                tbl2["lon"] = tbl2.geometry.x.round(5)
-                st.dataframe(tbl2[["lat", "lon", "risk"]], hide_index=True, width="stretch")
+        st.markdown("**Sightlines by risk**")
+        if not sightlines.empty:
+            tbl_sl = sightlines.groupby("risk").size().reset_index(name="count")
+            st.dataframe(tbl_sl, hide_index=True, width="stretch")
         else:
-            st.write("No crossings found.")
+            st.write("No sightlines found.")
 
         st.markdown("**Export**")
-        gpkg_bytes = _to_gpkg_bytes(rail_gdf, scored, flagged)
+        gpkg_bytes = _to_gpkg_bytes(rail_gdf, scored, flagged, sightlines)
         st.download_button(
             "Download GeoPackage",
             data=gpkg_bytes,

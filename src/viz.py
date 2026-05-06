@@ -37,6 +37,12 @@ _CROSSING_FIELDS = [
     ("operator", "operator"),
 ]
 
+_CARDINALS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+def _bearing_label(deg: float) -> str:
+    return _CARDINALS[round(deg / 45) % 8]
+
 
 def _prep_segments(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     d = gdf.copy()
@@ -68,6 +74,18 @@ def _prep_crossings(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return d
 
 
+def _prep_sightlines(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    d = gdf.copy()
+    d["ndvi"] = d["mean_ndvi"].apply(lambda v: f"{v:.3f}" if pd.notna(v) else "—")
+    d["approach"] = d["bearing"].apply(_bearing_label)
+    # crossing_idx is not JSON-serialisable (osmnx MultiIndex tuple) — drop for display
+    keep = ["geometry", "risk", "ndvi", "approach"]
+    d = d[[c for c in keep if c in d.columns]]
+    non_geo = [c for c in d.columns if c != "geometry"]
+    d[non_geo] = d[non_geo].fillna("—")
+    return d
+
+
 def _crossing_popup_html(row) -> str:
     labels = [("Risk", row.get("risk", "—"))] + [
         (new.replace("_", " ").title(), row.get(new, "—"))
@@ -86,8 +104,9 @@ def build_risk_map(
     rail_gdf: gpd.GeoDataFrame,
     scored_segments: gpd.GeoDataFrame,
     flagged_crossings: gpd.GeoDataFrame,
+    sightlines_gdf: gpd.GeoDataFrame | None = None,
 ) -> folium.Map:
-    """Folium map with corridor segments and crossings colored by risk."""
+    """Folium map with corridor segments, sightline zones, and crossing markers."""
     ref = scored_segments if not scored_segments.empty else rail_gdf
     if ref.empty:
         center, zoom = [38.585, -90.40], 12
@@ -97,6 +116,7 @@ def build_risk_map(
 
     m = folium.Map(location=center, zoom_start=zoom, tiles="CartoDB positron")
 
+    # ── Corridor segment polygons ────────────────────────────────────────────
     if not scored_segments.empty:
         seg_disp = _prep_segments(scored_segments)
         popup_fields = [
@@ -124,6 +144,7 @@ def build_risk_map(
             ),
         ).add_to(m)
 
+    # ── Rail centerlines ─────────────────────────────────────────────────────
     if not rail_gdf.empty:
         folium.GeoJson(
             rail_gdf.reset_index(drop=True)[["geometry"]],
@@ -134,21 +155,55 @@ def build_risk_map(
             },
         ).add_to(m)
 
-    if not flagged_crossings.empty:
-        cross_disp = _prep_crossings(flagged_crossings)
-        for _, row in cross_disp.iterrows():
-            risk = row.get("risk", "unknown")
-            folium.CircleMarker(
-                location=[row.geometry.y, row.geometry.x],
-                radius=7,
-                color=_CROSSING_BORDER,
-                fill=True,
-                fill_color=_RISK_FILL.get(risk, "#aaaaaa"),
-                fill_opacity=0.9,
-                tooltip=f"Crossing — {risk} risk",
-                popup=folium.Popup(_crossing_popup_html(row), max_width=250),
-            ).add_to(m)
+    # ── Sightline zones ──────────────────────────────────────────────────────
+    has_sightlines = sightlines_gdf is not None and not sightlines_gdf.empty
+    matched_idxs: set = set()
 
+    if has_sightlines:
+        matched_idxs = set(sightlines_gdf["crossing_idx"])
+        sl_disp = _prep_sightlines(sightlines_gdf)
+        folium.GeoJson(
+            sl_disp,
+            style_function=lambda f: {
+                "fillColor": _RISK_FILL.get(f["properties"]["risk"], "#aaaaaa"),
+                "color": _CROSSING_BORDER,
+                "weight": 1,
+                "fillOpacity": 0.6,
+            },
+            tooltip=folium.GeoJsonTooltip(
+                fields=["risk", "ndvi", "approach"],
+                aliases=["Risk:", "NDVI:", "Approach:"],
+                sticky=False,
+            ),
+            popup=folium.GeoJsonPopup(
+                fields=["risk", "ndvi", "approach"],
+                aliases=["Risk:", "NDVI:", "Approach:"],
+                max_width=200,
+            ),
+        ).add_to(m)
+
+    # ── Crossing markers (fallback for unmatched crossings) ──────────────────
+    if not flagged_crossings.empty:
+        fallback = (
+            flagged_crossings[~flagged_crossings.index.isin(matched_idxs)]
+            if matched_idxs else flagged_crossings
+        )
+        if not fallback.empty:
+            cross_disp = _prep_crossings(fallback)
+            for _, row in cross_disp.iterrows():
+                risk = row.get("risk", "unknown")
+                folium.CircleMarker(
+                    location=[row.geometry.y, row.geometry.x],
+                    radius=7,
+                    color=_CROSSING_BORDER,
+                    fill=True,
+                    fill_color=_RISK_FILL.get(risk, "#aaaaaa"),
+                    fill_opacity=0.9,
+                    tooltip=f"Crossing — {risk} risk",
+                    popup=folium.Popup(_crossing_popup_html(row), max_width=250),
+                ).add_to(m)
+
+    # ── Legend ───────────────────────────────────────────────────────────────
     legend_html = """
     <div style="position:fixed;bottom:30px;left:30px;z-index:1000;background:white;
                 padding:10px 14px;border-radius:6px;font-size:13px;

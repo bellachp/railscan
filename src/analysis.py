@@ -145,3 +145,39 @@ def score_segments_relative(
     out.loc[valid & (ratio >= high_threshold), "risk"] = "high"
 
     return out
+
+
+def score_sightlines(
+    sightlines_gdf: gpd.GeoDataFrame,
+    ndvi_path: Path | str,
+    medium_threshold: float = 0.3,
+    high_threshold: float = 0.5,
+) -> gpd.GeoDataFrame:
+    """Score sightline polygons by absolute NDVI.
+
+    Uses absolute NDVI (not ratio) — the question here is whether any meaningful
+    vegetation exists in the approach zone, regardless of surrounding context.
+
+      - mean_ndvi >= high_threshold   → 'high'
+      - mean_ndvi >= medium_threshold → 'medium'
+      - mean_ndvi <  medium_threshold → 'low'
+      - NaN (no raster coverage)      → 'unknown'
+
+    Adds columns: `mean_ndvi`, `risk`.
+    """
+    if sightlines_gdf.empty:
+        out = sightlines_gdf.copy()
+        out["mean_ndvi"] = pd.Series(dtype=float)
+        out["risk"] = pd.Series(dtype=str)
+        return out
+
+    out = zonal_ndvi(sightlines_gdf, ndvi_path)
+    ndvi = out["mean_ndvi"]
+    valid = ndvi.notna()
+
+    out["risk"] = "unknown"
+    out.loc[valid & (ndvi < medium_threshold), "risk"] = "low"
+    out.loc[valid & (ndvi >= medium_threshold) & (ndvi < high_threshold), "risk"] = "medium"
+    out.loc[valid & (ndvi >= high_threshold), "risk"] = "high"
+
+    return out
