@@ -95,12 +95,12 @@ def test_zonal_ndvi_off_raster_is_nan(tmp_path):
 def test_score_segments_classifies_correctly():
     segs = gpd.GeoDataFrame(
         {
-            "mean_ndvi": [0.8, 0.1, np.nan, 0.35],
+            "mean_ndvi": [0.8, 0.2, np.nan, 0.5],
             "geometry": [Point(LON0, LAT0)] * 4,
         },
         crs="EPSG:4326",
     )
-    out = score_segments(segs, medium_threshold=0.3, high_threshold=0.5)
+    out = score_segments(segs, medium_threshold=0.45, high_threshold=0.65)
     assert list(out["risk"]) == ["high", "low", "unknown", "medium"]
 
 

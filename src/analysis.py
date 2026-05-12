@@ -53,8 +53,8 @@ def zonal_ndvi(
 
 def score_segments(
     segments_gdf: gpd.GeoDataFrame,
-    medium_threshold: float = 0.3,
-    high_threshold: float = 0.5,
+    medium_threshold: float = 0.45,
+    high_threshold: float = 0.65,
 ) -> gpd.GeoDataFrame:
     """Add a `risk` column ('low' | 'medium' | 'high' | 'unknown') based on `mean_ndvi`.
 

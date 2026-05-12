@@ -57,7 +57,7 @@ def run_pipeline(bbox: tuple, end_date: date) -> tuple:
     segs = segment_centerlines(rail_gdf)
     buffered = buffer_corridor(segs, meters=8)
     ndvi_path = fetch_ndvi(bbox, end_date=end_date)
-    scored = score_segments(zonal_ndvi(buffered, ndvi_path), medium_threshold=0.3, high_threshold=0.5)
+    scored = score_segments(zonal_ndvi(buffered, ndvi_path), medium_threshold=0.45, high_threshold=0.65)
     flagged = flag_crossings(crossings_gdf, scored)
     sightlines = build_sightline_polygons(crossings_gdf, roads_gdf, depth_m=50, width_m=15)
     scored_sightlines = score_sightlines(sightlines, ndvi_path, medium_threshold=0.3, high_threshold=0.5)
