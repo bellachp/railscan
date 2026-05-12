@@ -52,21 +52,25 @@ def zonal_ndvi(
 
 
 def score_segments(
-    segments_gdf: gpd.GeoDataFrame, threshold: float = 0.6
+    segments_gdf: gpd.GeoDataFrame,
+    medium_threshold: float = 0.3,
+    high_threshold: float = 0.5,
 ) -> gpd.GeoDataFrame:
-    """Add a `risk` column ('low' | 'high' | 'unknown') based on `mean_ndvi`.
+    """Add a `risk` column ('low' | 'medium' | 'high' | 'unknown') based on `mean_ndvi`.
 
-    NaN `mean_ndvi` (no raster coverage) → 'unknown'. Otherwise, `>= threshold`
-    is 'high' (vegetation encroachment), below is 'low'.
+      - mean_ndvi >= high_threshold   → 'high'
+      - mean_ndvi >= medium_threshold → 'medium'
+      - mean_ndvi <  medium_threshold → 'low'
+      - NaN (no raster coverage)      → 'unknown'
     """
     out = segments_gdf.copy()
+    ndvi = out["mean_ndvi"]
+    valid = ndvi.notna()
 
-    def classify(v: float | None) -> str:
-        if v is None or (isinstance(v, float) and np.isnan(v)):
-            return "unknown"
-        return "high" if v >= threshold else "low"
-
-    out["risk"] = out["mean_ndvi"].apply(classify)
+    out["risk"] = "unknown"
+    out.loc[valid & (ndvi < medium_threshold), "risk"] = "low"
+    out.loc[valid & (ndvi >= medium_threshold) & (ndvi < high_threshold), "risk"] = "medium"
+    out.loc[valid & (ndvi >= high_threshold), "risk"] = "high"
     return out
 
 
@@ -104,46 +108,6 @@ def flag_crossings(
     picked = joined.sort_values("_rank", ascending=False)
     picked = picked[~picked.index.duplicated(keep="first")]
     out["risk"] = picked["risk"].reindex(out.index).fillna("unknown").values
-    return out
-
-
-def score_segments_relative(
-    inner_gdf: gpd.GeoDataFrame,
-    reference_gdf: gpd.GeoDataFrame,
-    ndvi_path: Path | str,
-    medium_threshold: float = 1.15,
-    high_threshold: float = 1.4,
-) -> gpd.GeoDataFrame:
-    """Score segments by comparing inner-corridor NDVI to surrounding reference NDVI.
-
-    Computes zonal mean NDVI for both the inner ring (0–inner_m) and the reference
-    donut (inner_m–outer_m), then scores each segment on the ratio
-    inner / reference:
-      - ratio >= high_threshold   → 'high'   (significant encroachment)
-      - ratio >= medium_threshold → 'medium' (moderate encroachment)
-      - ratio <  medium_threshold → 'low'    (corridor clearer than surroundings)
-      - NaN ratio (no coverage)  → 'unknown'
-
-    Adds columns: `mean_ndvi` (inner), `reference_ndvi`, `ratio`, `risk`.
-    Returns inner_gdf geometry (the encroachment zone polygons).
-    """
-    inner_scored = zonal_ndvi(inner_gdf, ndvi_path)
-    ref_scored = zonal_ndvi(reference_gdf, ndvi_path)
-
-    out = inner_scored.copy()
-    inner_v = inner_scored["mean_ndvi"]
-    ref_s = pd.Series(ref_scored["mean_ndvi"].values, index=inner_v.index)
-
-    out["reference_ndvi"] = ref_s
-    valid = inner_v.notna() & ref_s.notna() & (ref_s > 0)
-    ratio = (inner_v / ref_s).where(valid)
-    out["ratio"] = ratio
-
-    out["risk"] = "unknown"
-    out.loc[valid & (ratio < medium_threshold), "risk"] = "low"
-    out.loc[valid & (ratio >= medium_threshold) & (ratio < high_threshold), "risk"] = "medium"
-    out.loc[valid & (ratio >= high_threshold), "risk"] = "high"
-
     return out
 
 

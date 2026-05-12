@@ -10,8 +10,8 @@ import geopandas as gpd
 from rasterio.transform import from_bounds
 from shapely.geometry import LineString, Point, Polygon
 
-from src.analysis import flag_crossings, score_segments, score_segments_relative, score_sightlines, zonal_ndvi
-from src.corridor import buffer_corridor, ring_buffers, segment_centerlines
+from src.analysis import flag_crossings, score_segments, score_sightlines, zonal_ndvi
+from src.corridor import buffer_corridor, segment_centerlines
 
 # Small lat/lon area near Kirkwood, MO so estimate_utm_crs lands on UTM 15N.
 LON0, LAT0 = -90.40, 38.58
@@ -95,13 +95,13 @@ def test_zonal_ndvi_off_raster_is_nan(tmp_path):
 def test_score_segments_classifies_correctly():
     segs = gpd.GeoDataFrame(
         {
-            "mean_ndvi": [0.8, 0.2, np.nan, 0.6],
+            "mean_ndvi": [0.8, 0.1, np.nan, 0.35],
             "geometry": [Point(LON0, LAT0)] * 4,
         },
         crs="EPSG:4326",
     )
-    out = score_segments(segs, threshold=0.6)
-    assert list(out["risk"]) == ["high", "low", "unknown", "high"]
+    out = score_segments(segs, medium_threshold=0.3, high_threshold=0.5)
+    assert list(out["risk"]) == ["high", "low", "unknown", "medium"]
 
 
 def test_flag_crossings_picks_max_risk_in_range():
@@ -156,52 +156,6 @@ def test_flag_crossings_unknown_when_no_segment_in_range():
     )
     out = flag_crossings(crossing, segs, distance_m=100.0)
     assert out.loc[0, "risk"] == "unknown"
-
-
-def test_score_segments_relative_high_when_inner_exceeds_reference(tmp_path):
-    """Inner NDVI >> reference NDVI → ratio well above 1.4 → high risk."""
-    path = _make_ndvi_raster(tmp_path, top_value=0.8, bottom_value=0.2)
-
-    # Inner ring covers the top (high-NDVI) half; reference covers the bottom (low-NDVI) half.
-    inner = gpd.GeoDataFrame(
-        {"segment_id": [0], "geometry": [
-            Polygon([(LON0 + 0.0002, LAT0 + 0.0006), (LON0 + 0.0008, LAT0 + 0.0006),
-                     (LON0 + 0.0008, LAT0 + 0.0009), (LON0 + 0.0002, LAT0 + 0.0009)])
-        ]},
-        crs="EPSG:4326",
-    )
-    reference = gpd.GeoDataFrame(
-        {"segment_id": [0], "geometry": [
-            Polygon([(LON0 + 0.0002, LAT0 + 0.0001), (LON0 + 0.0008, LAT0 + 0.0001),
-                     (LON0 + 0.0008, LAT0 + 0.0004), (LON0 + 0.0002, LAT0 + 0.0004)])
-        ]},
-        crs="EPSG:4326",
-    )
-    result = score_segments_relative(inner, reference, path, medium_threshold=1.15, high_threshold=1.4)
-    assert result.loc[0, "risk"] == "high"
-    assert result.loc[0, "ratio"] == pytest.approx(0.8 / 0.2, abs=0.05)
-
-
-def test_score_segments_relative_low_when_inner_below_reference(tmp_path):
-    """Inner NDVI << reference NDVI → ratio well below 1.15 → low risk."""
-    path = _make_ndvi_raster(tmp_path, top_value=0.8, bottom_value=0.2)
-
-    inner = gpd.GeoDataFrame(
-        {"segment_id": [0], "geometry": [
-            Polygon([(LON0 + 0.0002, LAT0 + 0.0001), (LON0 + 0.0008, LAT0 + 0.0001),
-                     (LON0 + 0.0008, LAT0 + 0.0004), (LON0 + 0.0002, LAT0 + 0.0004)])
-        ]},
-        crs="EPSG:4326",
-    )
-    reference = gpd.GeoDataFrame(
-        {"segment_id": [0], "geometry": [
-            Polygon([(LON0 + 0.0002, LAT0 + 0.0006), (LON0 + 0.0008, LAT0 + 0.0006),
-                     (LON0 + 0.0008, LAT0 + 0.0009), (LON0 + 0.0002, LAT0 + 0.0009)])
-        ]},
-        crs="EPSG:4326",
-    )
-    result = score_segments_relative(inner, reference, path, medium_threshold=1.15, high_threshold=1.4)
-    assert result.loc[0, "risk"] == "low"
 
 
 def test_score_sightlines_high_risk(tmp_path):

@@ -12,8 +12,8 @@ import streamlit as st
 from folium.plugins import Draw
 from streamlit_folium import st_folium
 
-from src.analysis import flag_crossings, score_segments_relative, score_sightlines
-from src.corridor import build_sightline_polygons, ring_buffers, segment_centerlines
+from src.analysis import flag_crossings, score_segments, score_sightlines, zonal_ndvi
+from src.corridor import buffer_corridor, build_sightline_polygons, segment_centerlines
 from src.imagery import fetch_ndvi
 from src.naip import fetch_naip_rgb
 from src.osm import fetch_crossings, fetch_rail, fetch_roads
@@ -55,9 +55,9 @@ def run_pipeline(bbox: tuple, end_date: date) -> tuple:
     crossings_gdf = fetch_crossings(bbox)
     roads_gdf = fetch_roads(bbox)
     segs = segment_centerlines(rail_gdf)
-    inner_gdf, reference_gdf = ring_buffers(segs, inner_m=8, outer_m=40)
+    buffered = buffer_corridor(segs, meters=8)
     ndvi_path = fetch_ndvi(bbox, end_date=end_date)
-    scored = score_segments_relative(inner_gdf, reference_gdf, ndvi_path, medium_threshold=1.15, high_threshold=1.4)
+    scored = score_segments(zonal_ndvi(buffered, ndvi_path), medium_threshold=0.3, high_threshold=0.5)
     flagged = flag_crossings(crossings_gdf, scored)
     sightlines = build_sightline_polygons(crossings_gdf, roads_gdf, depth_m=50, width_m=15)
     scored_sightlines = score_sightlines(sightlines, ndvi_path, medium_threshold=0.3, high_threshold=0.5)

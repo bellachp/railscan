@@ -20,9 +20,7 @@ _SEG_OSM_RENAMED = [
 _SEG_POPUP_ALIASES = {
     "segment_id": "Segment:",
     "risk": "Risk:",
-    "ndvi": "Inner NDVI:",
-    "ref_ndvi": "Ref NDVI:",
-    "ndvi_ratio": "Ratio:",
+    "ndvi": "NDVI:",
     "name": "Name:",
     "operator": "Operator:",
     "maxspeed": "Max Speed:",
@@ -51,15 +49,10 @@ def _bearing_label(deg: float) -> str:
 def _prep_segments(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     d = gdf.copy()
     d["ndvi"] = d["mean_ndvi"].apply(lambda v: f"{v:.3f}" if pd.notna(v) else "—")
-    if "reference_ndvi" in d.columns:
-        d["ref_ndvi"] = d["reference_ndvi"].apply(lambda v: f"{v:.3f}" if pd.notna(v) else "—")
-    if "ratio" in d.columns:
-        d["ndvi_ratio"] = d["ratio"].apply(lambda v: f"{v:.2f}×" if pd.notna(v) else "—")
     for orig, new in _SEG_OSM_RENAMED:
         if orig in d.columns:
             d[new] = d[orig]
     keep = ["geometry", "segment_id", "risk", "ndvi"]
-    keep += [f for f in ["ref_ndvi", "ndvi_ratio"] if f in d.columns]
     keep += [f for f in _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED] if f in d.columns]
     d = d[keep]
     non_geo = [c for c in d.columns if c != "geometry"]
@@ -126,14 +119,11 @@ def build_risk_map(
         seg_disp = _prep_segments(scored_segments)
         popup_fields = [
             f for f in
-            ["segment_id", "risk", "ndvi", "ref_ndvi", "ndvi_ratio"] + _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED]
+            ["segment_id", "risk", "ndvi"] + _SEG_OSM_PLAIN + [n for _, n in _SEG_OSM_RENAMED]
             if f in seg_disp.columns
         ]
         tt_fields = ["risk", "ndvi"]
-        tt_aliases = ["Risk:", "Inner NDVI:"]
-        if "ref_ndvi" in seg_disp.columns:
-            tt_fields += ["ref_ndvi", "ndvi_ratio"]
-            tt_aliases += ["Ref NDVI:", "Ratio:"]
+        tt_aliases = ["Risk:", "NDVI:"]
 
         folium.GeoJson(
             seg_disp,

@@ -8,7 +8,7 @@ import math
 import geopandas as gpd
 from shapely.geometry import LineString, Point
 
-from src.corridor import build_sightline_polygons, buffer_corridor, ring_buffers, segment_centerlines
+from src.corridor import build_sightline_polygons, buffer_corridor, segment_centerlines
 
 UTM15N = "EPSG:32615"  # UTM zone 15N covers eastern MO incl. STL
 
@@ -61,45 +61,6 @@ def test_buffer_returns_polygons_in_4326():
     assert buffered.crs.to_epsg() == 4326
     assert buffered.geometry.type.isin(["Polygon", "MultiPolygon"]).all()
     assert (buffered.to_crs(UTM15N).geometry.area > 0).all()
-
-
-# ── ring_buffers ─────────────────────────────────────────────────────────────
-
-def test_ring_buffers_returns_4326():
-    segs = segment_centerlines(_utm_line(500.0), segment_m=100.0)
-    inner, reference = ring_buffers(segs, inner_m=8, outer_m=40)
-    assert inner.crs.to_epsg() == 4326
-    assert reference.crs.to_epsg() == 4326
-
-
-def test_ring_buffers_same_row_count_as_segments():
-    segs = segment_centerlines(_utm_line(500.0), segment_m=100.0)
-    inner, reference = ring_buffers(segs, inner_m=8, outer_m=40)
-    assert len(inner) == len(segs)
-    assert len(reference) == len(segs)
-
-
-def test_ring_buffers_are_polygons():
-    segs = segment_centerlines(_utm_line(500.0), segment_m=100.0)
-    inner, reference = ring_buffers(segs, inner_m=8, outer_m=40)
-    assert inner.geometry.type.isin(["Polygon", "MultiPolygon"]).all()
-    assert reference.geometry.type.isin(["Polygon", "MultiPolygon"]).all()
-
-
-def test_ring_buffers_reference_larger_than_inner():
-    segs = segment_centerlines(_utm_line(500.0), segment_m=100.0)
-    inner, reference = ring_buffers(segs, inner_m=8, outer_m=40)
-    inner_area = inner.to_crs(UTM15N).geometry.area
-    ref_area = reference.to_crs(UTM15N).geometry.area
-    assert (ref_area > inner_area).all()
-
-
-def test_ring_buffers_empty_input():
-    segs = segment_centerlines(_utm_line(100.0), segment_m=100.0)
-    empty = segs.iloc[0:0]
-    inner, reference = ring_buffers(empty)
-    assert inner.empty
-    assert reference.empty
 
 
 # ── build_sightline_polygons ─────────────────────────────────────────────────
